@@ -10,16 +10,16 @@ from unittest.mock import AsyncMock, MagicMock
 
 def test_load_config_reads_bot_token_from_env(monkeypatch, tmp_path):
     monkeypatch.setenv("BOT_TOKEN", "test_token_123")
-    monkeypatch.setenv("ADMIN_ID", "42")
+    monkeypatch.setenv("ADMIN_IDS", "42,100")
     from bot import load_config
-    token, admin_id = load_config()
+    token, admin_ids = load_config()
     assert token == "test_token_123"
-    assert admin_id == 42
+    assert admin_ids == {42, 100}
 
 
 def test_load_config_raises_when_token_missing(monkeypatch):
     monkeypatch.delenv("BOT_TOKEN", raising=False)
-    monkeypatch.setenv("ADMIN_ID", "42")
+    monkeypatch.setenv("ADMIN_IDS", "42")
     from bot import load_config
     with pytest.raises((KeyError, ValueError, TypeError)):
         load_config()
@@ -27,7 +27,7 @@ def test_load_config_raises_when_token_missing(monkeypatch):
 
 def test_load_config_raises_when_admin_id_missing(monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", "tok")
-    monkeypatch.delenv("ADMIN_ID", raising=False)
+    monkeypatch.delenv("ADMIN_IDS", raising=False)
     from bot import load_config
     with pytest.raises((KeyError, ValueError, TypeError)):
         load_config()
@@ -135,12 +135,18 @@ def test_get_correct_answer_text_unknown_question():
 
 def test_is_admin_true():
     from bot import is_admin
-    assert is_admin(user_id=42, admin_id=42) is True
+    assert is_admin(user_id=42, admin_ids={42}) is True
 
 
 def test_is_admin_false():
     from bot import is_admin
-    assert is_admin(user_id=1, admin_id=42) is False
+    assert is_admin(user_id=1, admin_ids={42}) is False
+
+
+def test_is_admin_multiple_admins():
+    from bot import is_admin
+    assert is_admin(user_id=100, admin_ids={42, 100, 200}) is True
+    assert is_admin(user_id=999, admin_ids={42, 100, 200}) is False
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +302,7 @@ def test_build_leaderboard_limits_to_10():
 @pytest.mark.asyncio
 async def test_start_does_not_add_admin_to_participants():
     import bot
-    bot.ADMIN_ID = 42
+    bot.ADMIN_IDS = {42}
     bot.participants = {}
 
     user = MagicMock()
@@ -317,7 +323,7 @@ async def test_start_does_not_add_admin_to_participants():
 @pytest.mark.asyncio
 async def test_start_adds_regular_user_to_participants():
     import bot
-    bot.ADMIN_ID = 42
+    bot.ADMIN_IDS = {42}
     bot.participants = {}
 
     user = MagicMock()
@@ -342,7 +348,7 @@ async def test_start_adds_regular_user_to_participants():
 @pytest.mark.asyncio
 async def test_reset_callback_rejects_non_admin():
     import bot
-    bot.ADMIN_ID = 42
+    bot.ADMIN_IDS = {42}
     bot.quiz_active = True
     bot.answers = {"some": "data"}
 
@@ -394,7 +400,7 @@ def test_build_leaderboard_denominator_is_total_questions_not_answered():
 @pytest.mark.asyncio
 async def test_show_leaderboard_broadcasts_to_participants():
     import bot
-    bot.ADMIN_ID = 42
+    bot.ADMIN_IDS = {42}
     bot.participants = {1: {"name": "Alice"}, 2: {"name": "Bob"}}
     bot.answers = {}
 
@@ -418,7 +424,7 @@ async def test_show_leaderboard_broadcasts_to_participants():
 @pytest.mark.asyncio
 async def test_close_question_auto_shows_correct_answer():
     import bot
-    bot.ADMIN_ID = 42
+    bot.ADMIN_IDS = {42}
     bot.current_question = "q1"
     bot.current_question_respondents = set()
     bot.participants = {1: {"name": "Alice"}}
@@ -440,7 +446,7 @@ async def test_close_question_auto_shows_correct_answer():
 @pytest.mark.asyncio
 async def test_reset_clears_participants():
     import bot
-    bot.ADMIN_ID = 42
+    bot.ADMIN_IDS = {42}
     bot.answers = {"x": {}}
     bot.participants = {1: {"name": "Alice"}}
     bot.current_question = "q1"

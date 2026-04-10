@@ -16,8 +16,8 @@ from dotenv import load_dotenv
 
 def load_config():
     token = os.environ["BOT_TOKEN"]
-    admin_id = int(os.environ["ADMIN_ID"])
-    return token, admin_id
+    admin_ids = {int(x.strip()) for x in os.environ["ADMIN_IDS"].split(",")}
+    return token, admin_ids
 
 
 def load_questions(path="questions.yaml"):
@@ -27,7 +27,7 @@ def load_questions(path="questions.yaml"):
 
 
 load_dotenv()
-BOT_TOKEN, ADMIN_ID = load_config()
+BOT_TOKEN, ADMIN_IDS = load_config()
 QUESTIONS = load_questions()
 
 # =============================================================================
@@ -61,10 +61,10 @@ def get_display_name(user):
     return base
 
 
-def is_admin(user_id, admin_id=None):
-    if admin_id is None:
-        admin_id = ADMIN_ID
-    return user_id == admin_id
+def is_admin(user_id, admin_ids=None):
+    if admin_ids is None:
+        admin_ids = ADMIN_IDS
+    return user_id in admin_ids
 
 
 def calculate_score(user_id, answers, questions):
@@ -473,7 +473,7 @@ def main():
     app.add_handler(CallbackQueryHandler(handle_answer))
 
     print("🤖 Bot is running...")
-    print(f"👑 Admin ID: {ADMIN_ID}")
+    print(f"👑 Admin IDs: {ADMIN_IDS}")
     print(f"📚 Questions: {len(QUESTIONS)}")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
