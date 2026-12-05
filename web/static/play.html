@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Квиз</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="conn" class="conn hidden">Нет связи…</div>
+<div class="play" id="root"></div>
+<script src="/static/common.js"></script>
+<script>
+const TOKEN_KEY = "quiz_token";
+let state = null, pending = null, socket = null;
+
+function showJoin(error) {
+  socket && socket.stop();
+  socket = null;
+  const input = h("input", { type: "text", maxlength: 30, placeholder: "Ваше имя", autocomplete: "nickname" });
+  const err = h("div", { class: "error" }, error || "");
+  const btn = h("button", { class: "btn" }, "Войти");
+  async function submit(e) {
+    e.preventDefault();
+    btn.disabled = true;
+    err.textContent = "";
+    try {
+      const r = await fetch("/api/join", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: input.value }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "Ошибка");
+      localStorage.setItem(TOKEN_KEY, data.token);
+      start();
+    } catch (ex) {
+      err.textContent = ex.message === "Failed to fetch" ? "Нет связи с сервером" : ex.message;
+      btn.disabled = false;
+    }
+  }
+  $("#root").replaceChildren(h("form", { class: "center", onsubmit: submit },
+    h("h1", {}, "Квиз"), h("div", { class: "muted" }, "Как вас называть?"), input, btn, err));
+  input.focus();
+}
+
+function start() {
+  $("#root").replaceChildren(h("div", { class: "center muted" }, "Подключаемся…"));
+  socket = connect({
+    hello: () => ({ role: "play", token: localStorage.getItem(TOKEN_KEY) }),
+    onStatus: (ok) => $("#conn").classList.toggle("hidden", ok),
+    onMessage: (msg) => {
+      if (msg.type === "kicked") {
+        localStorage.removeItem(TOKEN_KEY);
+        showJoin(state ? "Квиз начался заново — введите имя ещё раз" : "");
+        state = null;
+      } else if (msg.type === "error") {
+        pending = null;
+        flash(msg.message);
+      } else if (msg.type === "state") {
+        if (pending && msg.me.answer) pending = null;
+        state = msg;
+        render();
+      }
+    },
+  });
+}
+
+let flashTimer;
+function flash(text) {
+  const el = $("#status");
+  if (!el) return;
+  el.textContent = text;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(render, 2500);
+}
+
+function header() {
+  return h("div", { class: "top" },
+    h("span", {}, state.me.name),
+    h("span", { class: "muted" }, `${state.me.score} ${plural(state.me.score, "балл", "балла", "баллов")}`));
+}
+
+function render() {
+  if (!state) return;
+  const { phase, question: q, me } = state;
+  const root = $("#root");
+
+  if (phase === "lobby" || !q && phase !== "finished") {
+    root.replaceChildren(header(), h("div", { class: "center" },
+      h("h1", {}, `Привет, ${me.name}!`),
+      h("div", { class: "muted" }, "Квиз скоро начнётся. Держите эту страницу открытой.")));
+    return;
+  }
+
+  if (phase === "finished") {
+    root.replaceChildren(header(), h("div", { class: "center" },
+      h("h1", {}, "Квиз окончен!"),
+      h("div", { class: "muted" }, "Ваше место"),
+      h("div", { class: "big" }, me.rank ?? "—"),
+      h("div", {}, `${me.score} ${plural(me.score, "правильный ответ", "правильных ответа", "правильных ответов")}`)));
+    return;
+  }
+
+  const chosen = pending || me.answer;
+  const reveal = phase === "reveal";
+  const options = h("div", { class: "options" }, q.options.map((o, i) => {
+    let cls = "opt";
+    if (reveal) {
+      if (o.key === q.correct) cls += " correct";
+      else if (o.key === chosen) cls += " wrong";
+      else cls += " dim";
+    } else if (chosen) {
+      cls += o.key === chosen ? " chosen" : " dim";
+    }
+    return h("button", {
+      class: cls, style: `background: var(--opt-${i % 8})`, disabled: !!(chosen || reveal),
+      onclick: () => {
+        pending = o.key;
+        if (!socket.send({ type: "answer", qid: q.id, key: o.key })) pending = null;
+        render();
+      },
+    }, h("span", { class: "letter" }, LETTERS[i] || o.key), o.label);
+  }));
+
+  let status = "";
+  if (reveal) {
+    const ok = me.answer && me.answer === q.correct;
+    status = h("div", {},
+      h("div", { class: `verdict ${ok ? "good" : "bad"}` }, ok ? "Верно!" : me.answer ? "Неверно" : "Нет ответа"),
+      me.rank ? h("div", { class: "muted" }, `Вы на ${me.rank} месте`) : null,
+      q.answer_text ? h("div", { class: "explain" }, q.answer_title ? h("b", {}, q.answer_title) : null, q.answer_text) : null);
+  } else if (chosen) {
+    status = pending ? "Отправляем…" : "Ответ принят! Ждём остальных";
+  }
+
+  root.replaceChildren(...[
+    header(),
+    h("div", { class: "top" },
+      h("span", { class: "muted" }, `Вопрос ${q.number} из ${state.total_questions}`),
+      h("span", { class: "timer-num", id: "tnum" })),
+    h("div", { class: "timer-bar", id: "tbar" }, h("div")),
+    h("div", { class: "qtext" }, q.text),
+    q.details ? h("div", { class: "details" }, q.details) : null,
+    q.code ? h("pre", { class: "code" }, q.code) : null,
+    q.link && !reveal ? h("a", { class: "link", href: q.link, target: "_blank", rel: "noopener" }, `▶ ${q.link_text || "Открыть ссылку"}`) : null,
+    q.image && !q.link ? h("img", { class: "qimage", src: q.image, alt: "" }) : null,
+    options,
+    h("div", { class: "status", id: "status" }, status),
+  ].filter(Boolean));
+}
+
+startTicker(() => {
+  const q = state && state.question;
+  const num = $("#tnum"), bar = $("#tbar");
+  if (!num || !bar) return;
+  const left = state.phase === "question" ? remainingSeconds(q) : null;
+  bar.classList.toggle("hidden", left === null);
+  num.textContent = formatSeconds(left, q);
+  num.classList.toggle("paused", state.phase === "question" && q.paused_left != null);
+  if (left !== null && q.duration) {
+    bar.firstChild.style.width = `${Math.min(100, (left / q.duration) * 100)}%`;
+    bar.classList.toggle("low", left <= 5);
+  }
+});
+
+localStorage.getItem(TOKEN_KEY) ? start() : showJoin();
+</script>
+</body>
+</html>

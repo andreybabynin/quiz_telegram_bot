@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Квиз — экран</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="conn" class="conn hidden">Нет связи…</div>
+<div class="screen" id="root"></div>
+<button class="fs-btn" id="fs" title="Полный экран (F)">⛶</button>
+<script src="/static/common.js"></script>
+<script>
+let state = null;
+
+connect({
+  hello: () => ({ role: "screen" }),
+  onStatus: (ok) => $("#conn").classList.toggle("hidden", ok),
+  onMessage: (msg) => {
+    if (msg.type === "state") { state = msg; render(); }
+    else if (msg.type === "video" && video) {
+      if (msg.action === "restart") video.el.currentTime = 0;
+      msg.action === "pause" ? video.el.pause() : playVideo();
+    }
+  },
+});
+
+function joinUrl() {
+  return state.join_url || location.origin;
+}
+
+function renderLobby() {
+  const url = joinUrl();
+  const n = state.participants;
+  return h("div", { class: "lobby" },
+    h("div", { class: "qr" }, h("img", { src: `/api/qr.svg?data=${encodeURIComponent(url + "/")}`, alt: "" })),
+    h("div", { style: "flex:1; min-width:0" },
+      h("div", { class: "title" }, state.title),
+      h("h1", {}, "Присоединяйтесь!"),
+      h("div", { class: "muted", style: "font-size:3vh" }, "Наведите камеру на QR-код или откройте"),
+      h("div", { class: "url" }, url.replace(/^https?:\/\//, "")),
+      h("div", { class: "count" }, `${n} ${plural(n, "участник", "участника", "участников")}`),
+      h("div", { class: "names" }, (state.names || []).slice(-80).map((name) => h("span", {}, name)))));
+}
+
+function renderBoard(title) {
+  const rows = state.leaderboard || [];
+  return h("div", { class: "board" },
+    h("h1", {}, title),
+    rows.length ? rows.map((r) => h("div", { class: `row ${r.rank <= 3 ? "p" + r.rank : ""}` },
+      h("span", { class: "rank" }, r.rank),
+      h("span", { class: "name" }, r.name),
+      h("span", { class: "score" }, r.score)))
+      : h("div", { class: "muted", style: "text-align:center; font-size:3vh" }, "Пока пусто"));
+}
+
+// Wide pictures (a row of A/B/C/D panels) go above the options instead of beside them.
+function figure(src) {
+  if (!src) return null;
+  const img = h("img", { src, alt: "" });
+  const box = h("div", { class: "figure" }, img);
+  const mark = () => img.naturalWidth / img.naturalHeight > 2 && box.closest(".body")?.classList.add("stack");
+  img.complete ? setTimeout(mark) : img.addEventListener("load", mark);
+  return box;
+}
+
+// The <video> element is reused across re-renders so playback is not restarted
+// when e.g. the host adds 15 seconds. It starts by itself when the question opens.
+let video = null;
+function videoFigure(q) {
+  if (!video || video.src !== q.video) {
+    video?.el.pause();
+    const el = h("video", { src: q.video, controls: true, playsinline: true, preload: "auto" });
+    const hint = h("div", { class: "video-hint hidden" }, "🔇 Браузер выключил звук — кликните по видео");
+    el.addEventListener("click", () => { el.muted = false; hint.classList.add("hidden"); });
+    video = { src: q.video, el, box: h("div", { class: "figure video" }, el, hint), hint };
+    playVideo();
+  }
+  return video.box;
+}
+
+function playVideo() {
+  const { el, hint } = video;
+  el.muted = false;
+  el.play().catch(() => {  // autoplay with sound needs a click on this page first
+    el.muted = true;
+    hint.classList.remove("hidden");
+    el.play().catch(() => {});
+  });
+}
+
+function questionHead(q) {
+  return h("div", { class: "head" },
+    h("span", {}, `Вопрос ${q.number} из ${state.total_questions}`, q.section ? ` · ${q.section}` : ""),
+    h("span", { id: "answered" }, answeredText()));
+}
+
+function renderQuestion() {
+  const q = state.question;
+  if (state.phase === "reveal") return renderReveal(q);
+  return [
+    questionHead(q),
+    h("div", { class: `qtext ${q.text.length > 140 || q.video ? "long" : ""}` }, q.text),
+    q.details ? h("div", { class: "details" }, q.details) : null,
+    q.code ? h("pre", { class: "code" }, q.code) : null,
+    h("div", { class: `body ${q.video ? "with-video" : ""}` },
+      q.video ? videoFigure(q) : figure(q.image),
+      h("div", { class: `options ${q.options.some((o) => o.label.length > 40) ? "one-col" : ""}` }, q.options.map((o, i) =>
+        h("div", { class: "opt", style: `background: var(--opt-${i % 8})` },
+          h("span", { class: "letter" }, LETTERS[i] || o.key),
+          h("span", {}, o.label))))),
+    h("div", { class: "foot" },
+      h("div", { class: "timer-bar", id: "tbar" }, h("div")),
+      h("span", { class: "timer-num", id: "tnum" })),
+  ].filter(Boolean);
+}
+
+function renderReveal(q) {
+  const total = Object.values(q.distribution).reduce((a, b) => a + b, 0);
+  const idx = q.options.findIndex((o) => o.key === q.correct);
+  const correct = q.options[idx];
+  return [
+    questionHead(q),
+    h("div", { class: "qtext" }, q.answer_title || q.text),
+    h("div", { class: `body reveal ${q.answer_image || q.image ? "" : "nofig"}` },
+      h("div", { class: "explain" },
+        h("div", { class: "badge" }, h("span", { class: "letter" }, LETTERS[idx] || correct.key), correct.label),
+        q.answer_text ? h("div", { class: "answer-text" }, q.answer_text) : null,
+        h("div", { class: "dist" }, q.options.map((o, i) => {
+          const n = q.distribution[o.key] || 0;
+          return h("div", { class: `drow ${o.key === q.correct ? "ok" : ""}` },
+            h("span", { class: "letter", style: `background: var(--opt-${i % 8})` }, LETTERS[i] || o.key),
+            h("span", { class: "dbar" }, h("span", { style: `width:${total ? (n / total) * 100 : 0}%; background: var(--opt-${i % 8})` })),
+            h("span", { class: "dnum" }, n));
+        }))),
+      figure(q.answer_image || q.image)),
+  ];
+}
+
+function answeredText() {
+  return state.phase === "question" ? `Ответили: ${state.question.answered} из ${state.participants}` : "";
+}
+
+// During a question only the "answered" counter changes; don't rebuild (the image would flicker).
+let lastKey = null;
+function render() {
+  if (!state) return;
+  const { server_now, participants, ...rest } = state;
+  const key = JSON.stringify({ ...rest, question: rest.question && { ...rest.question, answered: 0 } });
+  if (key === lastKey && $("#answered")) { $("#answered").textContent = answeredText(); return; }
+  lastKey = key;
+  if (video && !(state.phase === "question" && state.question && state.question.video === video.src)) {
+    video.el.pause();
+    video = null;
+  }
+  const root = $("#root");
+  if (state.phase === "finished") root.replaceChildren(renderBoard("Итоги квиза"));
+  else if (state.view === "leaderboard") root.replaceChildren(renderBoard("Таблица лидеров"));
+  else if (state.phase === "lobby" || !state.question) root.replaceChildren(renderLobby());
+  else root.replaceChildren(...renderQuestion());
+}
+
+startTicker(() => {
+  const num = $("#tnum"), bar = $("#tbar");
+  if (!num || !bar || !state || !state.question) return;
+  const q = state.question;
+  const left = state.phase === "question" ? remainingSeconds(q) : null;
+  bar.classList.toggle("hidden", left === null);
+  num.textContent = state.phase === "reveal" ? "" : formatSeconds(left, q);
+  num.classList.toggle("paused", state.phase === "question" && q.paused_left != null);
+  num.classList.toggle("low", left !== null && left <= 5);
+  if (left !== null && q.duration) {
+    bar.firstChild.style.width = `${Math.min(100, (left / q.duration) * 100)}%`;
+    bar.classList.toggle("low", left <= 5);
+  }
+});
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen();
+}
+$("#fs").onclick = toggleFullscreen;
+document.addEventListener("keydown", (e) => { if (e.key === "f" || e.key === "а") toggleFullscreen(); });
+document.addEventListener("fullscreenchange", () => $("#fs").classList.toggle("hidden", !!document.fullscreenElement));
+</script>
+</body>
+</html>
