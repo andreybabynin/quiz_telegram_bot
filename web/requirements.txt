@@ -1,0 +1,4 @@
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+PyYAML==6.0.4
+qrcode==8.2

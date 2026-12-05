@@ -1,0 +1,35 @@
+# Quiz website. Start:            docker compose up -d --build
+# With a public internet link:    docker compose --profile tunnel up -d --build
+services:
+  web:
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8000}:8000"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Укажите ADMIN_PASSWORD в .env}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      DEFAULT_TIME: ${DEFAULT_TIME:-30}
+      # 0: every start is a fresh quiz in the lobby; 1: continue the previous game after a crash
+      RESUME_ON_START: ${RESUME_ON_START:-0}
+      # path inside the project; question images go to media/ next to that file
+      QUESTIONS_FILE: /quiz/${QUIZ_FILE:-questions.yaml}
+      QUIZ_TITLE: ${QUIZ_TITLE:-Квиз}
+      TUNNEL_METRICS_URL: http://tunnel:2000
+    volumes:
+      # the whole project, read-only: questions files and their media/ folders
+      - ./:/quiz:ro
+      - quiz-data:/data
+
+  # Free Cloudflare quick tunnel: gives a random https://….trycloudflare.com address,
+  # shown automatically on the big screen and in the admin panel.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://web:8000
+    depends_on:
+      - web
+
+volumes:
+  quiz-data:

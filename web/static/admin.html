@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Квиз — пульт ведущего</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="conn" class="conn hidden">Нет связи…</div>
+<div class="admin" id="root"></div>
+<script src="/static/common.js"></script>
+<script>
+const PW_KEY = "quiz_admin_password";
+let state = null, socket = null;
+
+const PHASES = { lobby: "Ожидание участников", question: "Идёт вопрос", reveal: "Ответ показан", finished: "Квиз завершён" };
+
+function showLogin(error) {
+  socket && socket.stop();
+  socket = null;
+  const input = h("input", { type: "password", placeholder: "Пароль ведущего" });
+  $("#root").replaceChildren(h("form", {
+    class: "login card",
+    onsubmit: (e) => { e.preventDefault(); localStorage.setItem(PW_KEY, input.value); start(); },
+  }, h("h2", {}, "Пульт ведущего"), input, h("button", { class: "btn" }, "Войти"),
+    error ? h("div", { style: "color:var(--bad)" }, error) : null));
+  input.focus();
+}
+
+function start() {
+  socket = connect({
+    hello: () => ({ role: "admin", password: localStorage.getItem(PW_KEY) }),
+    onStatus: (ok) => $("#conn").classList.toggle("hidden", ok),
+    onMessage: (msg) => {
+      if (msg.type === "auth_failed") { localStorage.removeItem(PW_KEY); showLogin("Неверный пароль"); }
+      else if (msg.type === "error") toast(msg.message);
+      else if (msg.type === "state") { state = msg; render(); }
+    },
+  });
+}
+
+function cmd(msg) {
+  if (!socket || !socket.send(msg)) toast("Нет связи с сервером");
+}
+
+let toastTimer;
+function toast(text) {
+  document.querySelectorAll(".toast").forEach((t) => t.remove());
+  const el = h("div", { class: "toast" }, text);
+  document.body.append(el);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), 4000);
+}
+
+async function exportCsv() {
+  const r = await fetch("/api/export.csv", { headers: { "X-Admin-Password": localStorage.getItem(PW_KEY) } });
+  if (!r.ok) return toast("Не удалось выгрузить");
+  const name = (r.headers.get("Content-Disposition") || "").match(/filename="(.+)"/);
+  const a = h("a", { href: URL.createObjectURL(await r.blob()), download: name ? name[1] : "quiz.csv" });
+  a.click();
+}
+
+// Short highlight for one-shot buttons; survives re-renders triggered by the server reply.
+const flashUntil = {};
+const flashing = (key) => (flashUntil[key] || 0) > Date.now();
+function flash(key) {
+  flashUntil[key] = Date.now() + 700;
+  render();
+  setTimeout(render, 720);
+}
+
+const timerPaused = () => state && state.question && state.question.paused_left != null;
+const hasTimer = () => state && state.phase === "question" && (state.question.deadline || timerPaused());
+
+function togglePause() {
+  if (hasTimer()) cmd({ type: timerPaused() ? "resume_timer" : "pause_timer" });
+}
+
+function pauseButton() {
+  return h("button", {
+    class: `btn ${timerPaused() ? "good" : "secondary"}`, disabled: !hasTimer(), onclick: togglePause,
+    title: "Пробел",
+  }, timerPaused() ? "▶ Продолжить таймер" : "⏸ Пауза таймера");
+}
+
+// Space toggles the timer pause (unless typing in a field)
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && !["INPUT", "TEXTAREA", "BUTTON"].includes(document.activeElement.tagName)) {
+    e.preventDefault();
+    togglePause();
+  }
+});
+
+function controls() {
+  const s = state;
+  const open = s.phase === "question";
+  const nextQ = s.questions.find((q) => q.id === s.next_id);
+  const timeInput = h("input", {
+    type: "number", min: 0, max: 3600, value: s.default_time,
+    onchange: (e) => cmd({ type: "default_time", seconds: Number(e.target.value) }),
+    onblur: () => setTimeout(render),
+  });
+  return h("div", { class: "card" },
+    h("div", { class: "status-line" },
+      h("span", {}, "Статус: ", h("b", {}, PHASES[s.phase])),
+      h("span", {}, "Участников: ", h("b", {}, s.participants)),
+      h("span", {}, "Вопросов пройдено: ", h("b", {}, `${s.done_questions} / ${s.total_questions}`))),
+    h("div", { class: "controls" },
+      h("button", {
+        class: "btn good", disabled: open || !nextQ || s.phase === "finished",
+        onclick: () => cmd({ type: "next" }),
+      }, nextQ ? `▶ Вопрос ${s.questions.indexOf(nextQ) + 1}` : "Вопросы закончились"),
+      h("button", { class: "btn", disabled: !open, onclick: () => cmd({ type: "close" }) }, "Закрыть и показать ответ"),
+      pauseButton(),
+      h("button", {
+        class: `btn secondary ${flashing("add_time") ? "flash" : ""}`, disabled: !open,
+        onclick: () => { flash("add_time"); cmd({ type: "add_time", seconds: 15 }); },
+      }, "+15 с"),
+      h("span", { class: "seg" },
+        h("button", { class: s.view === "question" ? "on" : "", onclick: () => cmd({ type: "view", view: "question" }) }, "Экран: вопрос"),
+        h("button", { class: s.view === "leaderboard" ? "on" : "", onclick: () => cmd({ type: "view", view: "leaderboard" }) }, "Лидерборд"))),
+    h("div", { class: "controls", style: "margin-top:12px" },
+      h("label", {}, "Таймер по умолчанию, с (0 — без таймера): "), timeInput,
+      h("span", { style: "flex:1" }),
+      h("button", { class: "btn secondary small", onclick: () => cmd({ type: "lobby" }) }, "Экран ожидания"),
+      h("button", {
+        class: "btn secondary small", disabled: s.phase === "finished",
+        onclick: () => confirm("Завершить квиз и показать итоги?") && cmd({ type: "finish" }),
+      }, "Завершить квиз"),
+      h("button", { class: "btn secondary small", onclick: exportCsv }, "Экспорт CSV"),
+      h("button", {
+        class: "btn secondary small", disabled: open,
+        onclick: () => cmd({ type: "reload" }),
+        title: "Перечитать questions.yaml, не трогая участников и ответы",
+      }, "Перечитать вопросы"),
+      h("button", {
+        class: "btn danger small",
+        onclick: () => confirm("Удалить всех участников и ответы и начать заново?") && cmd({ type: "reset" }),
+      }, "Сброс")));
+}
+
+function current() {
+  const s = state, q = s.question;
+  if (!q) return h("div", { class: "card muted" }, "Вопрос не запущен. Нажмите «▶ Вопрос», когда все подключатся.");
+  const correct = s.current_correct;
+  const dist = s.current_distribution || {};
+  return h("div", { class: "card current" },
+    h("div", { class: "controls", style: "justify-content:space-between" },
+      h("span", { class: "muted" }, `Вопрос ${q.number} из ${s.total_questions}`),
+      h("span", { class: "timer-num", id: "tnum" })),
+    h("div", { class: "qtext" }, q.text),
+    q.video && s.phase === "question" ? h("div", { class: "controls", style: "margin-bottom:10px" },
+      h("span", { class: "muted" }, "Видео на экране:"),
+      h("button", { class: "btn secondary small", onclick: () => cmd({ type: "video", action: "play" }) }, "▶ Играть"),
+      h("button", { class: "btn secondary small", onclick: () => cmd({ type: "video", action: "pause" }) }, "⏸ Пауза"),
+      h("button", { class: "btn secondary small", onclick: () => cmd({ type: "video", action: "restart" }) }, "⟲ Сначала")) : null,
+    h("div", {}, `Ответили: ${q.answered} из ${s.participants}`),
+    h("div", { class: "dist" }, q.options.map((o, i) =>
+      h("div", { class: o.key === correct ? "ok" : "" },
+        h("span", { class: "letter" }, LETTERS[i] || o.key), o.label, h("span", { class: "n" }, dist[o.key] || 0)))));
+}
+
+function questionList() {
+  const s = state;
+  return h("div", { class: "card" }, h("h2", {}, "Вопросы"),
+    h("table", {}, h("tbody", {}, s.questions.map((q, i) =>
+      h("tr", { class: q.current ? "cur" : q.done ? "done" : "" },
+        h("td", {}, i + 1),
+        h("td", {}, q.text, q.image ? " 🖼" : "", h("div", { class: "muted" }, "✔ ", q.correct_label)),
+        h("td", { class: "muted" }, q.time ? `${q.time} с` : ""),
+        h("td", { class: "muted" }, q.done || q.current ? `${q.answered} отв.` : ""),
+        h("td", {}, h("button", {
+          class: "btn secondary small", disabled: s.phase === "question",
+          onclick: () => (!q.done || confirm("Этот вопрос уже был. Запустить снова? Старые ответы сохранятся.")) && cmd({ type: "open", qid: q.id }),
+        }, q.done ? "Повторить" : "Запустить")))))));
+}
+
+function sidebar() {
+  const s = state;
+  const join = s.join_url || location.origin;
+  return h("div", { style: "display:grid; gap:16px; align-content:start" },
+    h("div", { class: "card" }, h("h2", {}, "Ссылки"),
+      h("div", {}, "Участникам: ", h("a", { href: join, target: "_blank" }, join)),
+      h("div", { style: "margin-top:6px" }, "Большой экран: ", h("a", { href: "/screen", target: "_blank" }, "/screen")),
+      s.join_url ? null : h("div", { class: "muted", style: "margin-top:6px; font-size:13px" },
+        "Публичной ссылки нет — участники должны быть в той же сети. См. README про туннель.")),
+    h("div", { class: "card" }, h("h2", {}, "Лидерборд"),
+      h("table", {}, h("tbody", {}, s.leaderboard.slice(0, 30).map((r) =>
+        h("tr", {}, h("td", {}, r.rank), h("td", {}, r.name), h("td", {}, h("b", {}, r.score)),
+          h("td", { class: "muted" }, `${(r.time_ms / 1000).toFixed(1)} с`)))))),
+    h("div", { class: "card" }, h("h2", {}, `Участники (${s.people.length})`),
+      h("div", { class: "people" }, s.people.map((p) => h("div", {}, h("span", {}, p.name),
+        h("button", {
+          title: "Удалить участника",
+          onclick: () => confirm(`Удалить «${p.name}»?`) && cmd({ type: "kick", id: p.id }),
+        }, "✕"))))));
+}
+
+function render() {
+  if (!state) return;
+  // keep the timer input usable while typing: skip re-render if it has focus
+  if (document.activeElement && document.activeElement.type === "number") return;
+  $("#root").replaceChildren(
+    h("div", { style: "display:grid; gap:16px; align-content:start" }, controls(), current(), questionList()),
+    sidebar());
+}
+
+startTicker(() => {
+  const num = $("#tnum");
+  if (!num || !state || !state.question) return;
+  const left = state.phase === "question" ? remainingSeconds(state.question) : null;
+  num.textContent = state.phase === "reveal" ? "ответ показан" : left === null ? "без таймера" : formatSeconds(left, state.question);
+  num.classList.toggle("paused", state.phase === "question" && state.question.paused_left != null);
+});
+
+localStorage.getItem(PW_KEY) ? start() : showLogin();
+</script>
+</body>
+</html>

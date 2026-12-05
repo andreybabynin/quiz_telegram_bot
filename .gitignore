@@ -3,3 +3,10 @@ venv/
 __pycache__/
 .env
 questions.yaml
+web/data/
+.venv/
+
+# original slides of the quizzes (not published)
+*.pdf
+# quiz content with correct answers: kept local until the event (public repo)
+new_year_quiz/
