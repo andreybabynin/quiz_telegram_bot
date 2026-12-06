@@ -54,7 +54,7 @@ def test_default_and_per_question_timer(quiz, clock):
     assert not quiz.timer_expired()
 
 
-def test_answer_once_and_only_while_open(quiz, clock):
+def test_answer_changeable_only_while_open(quiz, clock):
     p = quiz.join("Anna")
     with pytest.raises(QuizError):
         quiz.answer(p.id, "q1", "B")
@@ -62,9 +62,13 @@ def test_answer_once_and_only_while_open(quiz, clock):
     clock.t += 2.5
     a, new = quiz.answer(p.id, "q1", "B")
     assert new and a.ms == 2500
-    _, new = quiz.answer(p.id, "q1", "A")
-    assert not new
-    assert quiz.answers["q1"][p.id].key == "B"
+    clock.t += 1
+    a, new = quiz.answer(p.id, "q1", "B")  # same key again: nothing changes
+    assert not new and a.ms == 2500
+    a, new = quiz.answer(p.id, "q1", "A")  # changed: last change time counts
+    assert not new and a.ms == 3500
+    assert quiz.answers["q1"][p.id].key == "A"
+    assert quiz.answered_count("q1") == 1
     with pytest.raises(QuizError):
         quiz.answer(p.id, "q1", "Z")
 
@@ -79,6 +83,9 @@ def test_late_answer_rejected_and_timer_expires(quiz, clock):
     assert quiz.timer_expired()
     with pytest.raises(QuizError):
         quiz.answer(q.id, "q1", "B")
+    with pytest.raises(QuizError):  # no changing the answer after time is up either
+        quiz.answer(p.id, "q1", "A")
+    assert quiz.answers["q1"][p.id].key == "B"
 
 
 def test_add_time(quiz, clock):
@@ -142,12 +149,15 @@ def test_restore_after_restart(tmp_path, clock):
     anna = quiz.join("Anna")
     quiz.open_question("q1")
     clock.t += 3
-    quiz.answer(anna.id, "q1", "B")
+    quiz.answer(anna.id, "q1", "A")
+    clock.t += 1
+    quiz.answer(anna.id, "q1", "B")  # the changed answer is what gets persisted
     quiz.close_question()
     quiz.open_question("q2")
 
     again = Quiz.restore(make_questions(), Store(db), clock=clock)
     assert again.phase == QUESTION and again.current == "q2"
+    assert (again.answers["q1"][anna.id].key, again.answers["q1"][anna.id].ms) == ("B", 4000)
     assert again.participant_by_token(anna.token).name == "Anna"
     assert again.leaderboard()[0]["score"] == 1
     assert again.join("Bob").id == anna.id + 1

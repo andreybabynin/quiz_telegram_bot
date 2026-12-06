@@ -64,7 +64,9 @@ def test_full_round(client):
         q = state["question"]
         assert q["id"] == "q1" and "correct" not in q  # participants never see the answer early
 
-        anna.send_json({"type": "answer", "qid": "q1", "key": "B"})
+        anna.send_json({"type": "answer", "qid": "q1", "key": "A"})
+        assert recv_state(anna)["me"]["answer"] == "A"
+        anna.send_json({"type": "answer", "qid": "q1", "key": "B"})  # changed mind before time is up
         assert recv_state(anna)["me"]["answer"] == "B"
 
         admin.send_json({"type": "close"})

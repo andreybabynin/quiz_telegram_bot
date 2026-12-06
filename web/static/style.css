@@ -82,6 +82,7 @@ a { color: var(--accent); }
 }
 .play .opt:active:not(:disabled) { transform: scale(.98); }
 .play .opt.dim { opacity: .3; }
+.play .opt.other { opacity: .6; }
 .play .opt.chosen { outline: 4px solid #fff; outline-offset: -4px; }
 .play .opt.correct { background: var(--good) !important; opacity: 1; }
 .play .opt.wrong { background: var(--bad) !important; opacity: 1; }

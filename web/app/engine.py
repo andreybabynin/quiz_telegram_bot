@@ -193,13 +193,15 @@ class Quiz:
         if key not in {k for _, k in q.options}:
             raise QuizError("Нет такого варианта")
         per_q = self.answers.setdefault(qid, {})
-        if pid in per_q:
-            return per_q[pid], False
+        old = per_q.get(pid)
+        if old is not None and old.key == key:
+            return old, False
+        # The answer can be changed until time is up; the time of the last change counts.
         a = Answer(key, int((now - self.opened_at) * 1000))
         per_q[pid] = a
         if self.store:
             self.store.add_answer(pid, qid, a)
-        return a, True
+        return a, old is None
 
     def answered_count(self, qid=None):
         return len(self.answers.get(qid or self.current, {}))
