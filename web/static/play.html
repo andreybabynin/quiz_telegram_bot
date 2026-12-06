@@ -96,8 +96,7 @@ function render() {
   if (phase === "finished") {
     root.replaceChildren(header(), h("div", { class: "center" },
       h("h1", {}, "Квиз окончен!"),
-      h("div", { class: "muted" }, "Ваше место"),
-      h("div", { class: "big" }, me.rank ?? "—"),
+      h("div", { class: "muted" }, "Итоговые места — на общем лидерборде"),
       h("div", {}, `${me.score} ${plural(me.score, "правильный ответ", "правильных ответа", "правильных ответов")}`)));
     return;
   }
@@ -131,7 +130,6 @@ function render() {
     const ok = me.answer && me.answer === q.correct;
     status = h("div", {},
       h("div", { class: `verdict ${ok ? "good" : "bad"}` }, ok ? "Верно!" : me.answer ? "Неверно" : "Нет ответа"),
-      me.rank ? h("div", { class: "muted" }, `Вы на ${me.rank} месте`) : null,
       q.answer_text ? h("div", { class: "explain" }, q.answer_title ? h("b", {}, q.answer_title) : null, q.answer_text) : null);
   } else if (chosen) {
     status = pending ? "Отправляем…" : expired ? "Ответ принят! Ждём остальных" : "Ответ принят! Можно поменять, пока идёт время";
