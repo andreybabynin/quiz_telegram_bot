@@ -35,7 +35,7 @@ class Store:
         self.db.execute("DELETE FROM answers WHERE pid = ?", (pid,))
 
     def add_answer(self, pid, qid, a):
-        self.db.execute("INSERT OR IGNORE INTO answers VALUES (?, ?, ?, ?)", (pid, qid, a.key, a.ms))
+        self.db.execute("INSERT OR REPLACE INTO answers VALUES (?, ?, ?, ?)", (pid, qid, a.key, a.ms))
 
     def save_state(self, state):
         self.db.execute("INSERT OR REPLACE INTO state VALUES (1, ?)", (json.dumps(state),))

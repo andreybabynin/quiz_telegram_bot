@@ -12,7 +12,7 @@
 <script src="/static/common.js"></script>
 <script>
 const TOKEN_KEY = "quiz_token";
-let state = null, pending = null, socket = null;
+let state = null, pending = null, socket = null, renderedExpired = false;
 
 function showJoin(error) {
   socket && socket.stop();
@@ -57,7 +57,8 @@ function start() {
         pending = null;
         flash(msg.message);
       } else if (msg.type === "state") {
-        if (pending && msg.me.answer) pending = null;
+        // pending = {qid, key}: drop it once the server confirms it or the question moves on
+        if (pending && (msg.me.answer === pending.key || !msg.question || msg.question.id !== pending.qid)) pending = null;
         state = msg;
         render();
       }
@@ -101,8 +102,10 @@ function render() {
     return;
   }
 
-  const chosen = pending || me.answer;
+  const chosen = pending ? pending.key : me.answer;
   const reveal = phase === "reveal";
+  const expired = !reveal && remainingSeconds(q) === 0;
+  renderedExpired = expired;
   const options = h("div", { class: "options" }, q.options.map((o, i) => {
     let cls = "opt";
     if (reveal) {
@@ -110,12 +113,13 @@ function render() {
       else if (o.key === chosen) cls += " wrong";
       else cls += " dim";
     } else if (chosen) {
-      cls += o.key === chosen ? " chosen" : " dim";
+      cls += o.key === chosen ? " chosen" : " other";
     }
     return h("button", {
-      class: cls, style: `background: var(--opt-${i % 8})`, disabled: !!(chosen || reveal),
+      class: cls, style: `background: var(--opt-${i % 8})`, disabled: !!(pending || reveal || expired),
       onclick: () => {
-        pending = o.key;
+        if (o.key === chosen) return;
+        pending = { qid: q.id, key: o.key };
         if (!socket.send({ type: "answer", qid: q.id, key: o.key })) pending = null;
         render();
       },
@@ -130,7 +134,7 @@ function render() {
       me.rank ? h("div", { class: "muted" }, `Вы на ${me.rank} месте`) : null,
       q.answer_text ? h("div", { class: "explain" }, q.answer_title ? h("b", {}, q.answer_title) : null, q.answer_text) : null);
   } else if (chosen) {
-    status = pending ? "Отправляем…" : "Ответ принят! Ждём остальных";
+    status = pending ? "Отправляем…" : expired ? "Ответ принят! Ждём остальных" : "Ответ принят! Можно поменять, пока идёт время";
   }
 
   root.replaceChildren(...[
@@ -154,6 +158,7 @@ startTicker(() => {
   const num = $("#tnum"), bar = $("#tbar");
   if (!num || !bar) return;
   const left = state.phase === "question" ? remainingSeconds(q) : null;
+  if (left === 0 && !renderedExpired) render();  // lock the options once time is up
   bar.classList.toggle("hidden", left === null);
   num.textContent = formatSeconds(left, q);
   num.classList.toggle("paused", state.phase === "question" && q.paused_left != null);
